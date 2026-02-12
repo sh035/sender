@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: sender
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/${POSTGRES_DB}
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+    show-sql: true
+  servlet:
+    multipart:
+      max-file-size: 1200MB
+      max-request-size: 1200MB
+
+receiver:
+  tus:
+    url: http://localhost:8081/api/file/upload
+
