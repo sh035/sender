@@ -1,7 +1,10 @@
 package com.file.sender.file.service;
 
 import com.file.sender.file.domain.File;
+import com.file.sender.file.domain.Upload;
+import com.file.sender.file.domain.UploadStatus;
 import com.file.sender.file.repository.FileRepository;
+import com.file.sender.file.repository.UploadRepository;
 import io.tus.java.client.TusClient;
 import io.tus.java.client.TusUpload;
 import io.tus.java.client.TusUploader;
@@ -25,6 +28,7 @@ import java.util.UUID;
 public class FileService {
 
     private final FileRepository fileRepository;
+    private final UploadRepository uploadRepository;
     private final DBTusURLStore dbTusURLStore;
 
     @Value("${receiver.tus.url}")
@@ -69,16 +73,31 @@ public class FileService {
     }
 
     @Transactional
-    public void saveTusUploadId(Long fileId, String tusUploadId) {
-        File file = fileRepository.findById(fileId)
-                .orElseThrow(() -> new RuntimeException("파일을 찾을 수 없습니다: " + fileId));
-        file.updateTusUploadId(tusUploadId);
-        fileRepository.save(file);
+    public String createOrGetUpload(Long fileId, Long userId) {
+        File fileInfo = fileRepository.findById(fileId)
+                .orElseThrow(() -> new IllegalArgumentException("파일을 찾을 수 없습니다: " + fileId));
+
+        return uploadRepository
+                .findUploadInProgress(fileId, userId, UploadStatus.PROGRESS)
+                .map(Upload::getUploadId)
+                .orElseGet(() -> {
+                    String uploadId = UUID.randomUUID().toString();
+                    Upload upload = Upload.builder()
+                            .uploadId(uploadId)
+                            .file(fileInfo)
+                            .userId(userId)
+                            .status(UploadStatus.PROGRESS)
+                            .build();
+                    uploadRepository.save(upload);
+                    return uploadId;
+                });
     }
 
-    public void sendFileToReceiver(Long fileId) {
+    public void sendFileToReceiver(Long fileId, Long userId) {
         File fileInfo = fileRepository.findById(fileId)
-                .orElseThrow(() -> new RuntimeException("파일을 찾을 수 없습니다: " + fileId));
+                .orElseThrow(() -> new IllegalArgumentException("파일을 찾을 수 없습니다: " + fileId));
+
+        String uploadId = createOrGetUpload(fileId, userId);
 
         try {
             java.io.File file = new java.io.File(fileInfo.getFilePath());
@@ -87,16 +106,16 @@ public class FileService {
             client.setUploadCreationURL(new URL(receiverTusUrl));
             client.enableResuming(dbTusURLStore);
 
-            TusUpload upload = new TusUpload(file);
-            upload.setFingerprint(String.valueOf(fileId));
-            upload.setMetadata(java.util.Map.of(
+            TusUpload tusUpload = new TusUpload(file);
+            tusUpload.setFingerprint(uploadId); // uploadId(PK:UUID)를 fingerprint로 사용
+            tusUpload.setMetadata(java.util.Map.of(
                     "filename", fileInfo.getOriginalFileNm(),
                     "filetype", fileInfo.getContentType() != null ? fileInfo.getContentType() : "application/octet-stream"
             ));
-            // resumeOrCreateUpload가 자동으로:
-            // 1. store.get(fileId) 호출 → tusUploadId 있으면 URL 조합 → 재개
-            // 2. 없으면 → 새로 생성 → store.set(fileId, URL) 호출
-            TusUploader uploader = client.resumeOrCreateUpload(upload);
+            // resumeOrCreateUpload가 자동으로
+            // 1. store.get(uploadId) 호출 → tusUploadId 있으면 URL 조합 → 재개
+            // 2. 없으면 → 새로 생성 → store.set(uploadId, URL) 호출
+            TusUploader uploader = client.resumeOrCreateUpload(tusUpload);
 
             uploader.setChunkSize(100 * 1024);
             long totalBytes = fileInfo.getFileSize();
@@ -108,8 +127,17 @@ public class FileService {
             }
 
             uploader.finish();
+
+            Upload upload = uploadRepository.findById(uploadId)
+                    .orElseThrow(() -> new IllegalArgumentException("해당 업로드를 찾을 수 없습니다: " + uploadId));
+            upload.updateStatus(UploadStatus.COMPLETED);
+            uploadRepository.save(upload);
         } catch (Exception e) {
-            throw new RuntimeException("TUS 파일 전송 실패: " + e.getMessage(), e);
+            Upload upload = uploadRepository.findById(uploadId)
+                    .orElseThrow(() -> new IllegalArgumentException("해당 업로드를 찾을 수 없습니다: " + uploadId));
+            upload.updateStatus(UploadStatus.FAILED);
+            uploadRepository.save(upload);
+            throw new IllegalStateException("TUS 파일 전송 실패: " + e.getMessage(), e);
         }
     }
 }

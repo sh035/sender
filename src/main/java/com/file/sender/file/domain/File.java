@@ -14,7 +14,7 @@ import lombok.*;
 public class File {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long FileId;
+    private Long fileId;
 
     private String originalFileNm;
 
@@ -25,10 +25,4 @@ public class File {
     private Long fileSize;
 
     private String contentType;
-
-    private String tusUploadId; // TUS가 생성한 UUID
-
-    public void updateTusUploadId(String tusUploadId) {
-        this.tusUploadId = tusUploadId;
-    }
 }

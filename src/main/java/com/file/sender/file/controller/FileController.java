@@ -35,7 +35,7 @@ public class FileController {
      */
     @PostMapping("/send")
     public ResponseEntity<?> sendFileToReceiver(@RequestBody FileReqDTO req) {
-        fileService.sendFileToReceiver(req.getFileId());
+        fileService.sendFileToReceiver(req.getFileId(), req.getUserId());
         return ResponseEntity.ok().build();
     }
 

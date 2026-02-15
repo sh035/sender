@@ -1,11 +1,12 @@
 package com.file.sender.file.service;
 
-import com.file.sender.file.domain.File;
-import com.file.sender.file.repository.FileRepository;
+import com.file.sender.file.domain.Upload;
+import com.file.sender.file.repository.UploadRepository;
 import io.tus.java.client.TusURLStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URL;
 
@@ -13,46 +14,32 @@ import java.net.URL;
 @RequiredArgsConstructor
 public class DBTusURLStore implements TusURLStore {
 
-    private final FileRepository fileRepository;
+    private final UploadRepository uploadRepository;
 
     @Value("${receiver.tus.url}")
     private String receiverTusUrl;
 
     @Override
+    @Transactional
     public void set(String fingerprint, URL uploadURL) {
+        Upload upload = uploadRepository.findById(fingerprint)
+                .orElseThrow(() -> new IllegalArgumentException("해당 업로드를 찾을 수 없습니다: " + fingerprint));
 
-        try {
-            Long fileId = Long.valueOf(fingerprint);
-            File file = fileRepository.findById(fileId).orElse(null);
+        // URL에서 UUID 추출: http://.../upload/abc-123 → abc-123
+        String urlPath = uploadURL.getPath();
+        String tusUuid = urlPath.substring(urlPath.lastIndexOf('/') + 1);
 
-            if (file != null) {
-                // URL에서 UUID 추출: http://.../upload/abc-123 → abc-123
-                String urlPath = uploadURL.getPath();
-                String tusUuid = urlPath.substring(urlPath.lastIndexOf('/') + 1);
-
-                file.updateTusUploadId(tusUuid);
-                fileRepository.save(file);
-                System.out.println("[TUS] UUID 저장 완료!");
-            } else {
-                System.err.println("[TUS] 파일을 찾을 수 없음: fileId=" + fileId);
-            }
-        } catch (NumberFormatException e) {
-            System.err.println("[TUS] fingerprint가 숫자가 아님: " + fingerprint);
-        }
+        upload.updateTusUploadId(tusUuid);
     }
 
     @Override
     public URL get(String fingerprint) {
-        System.out.println("[TUS] get() 호출됨!");
-        System.out.println("[TUS] fingerprint (fileId): " + fingerprint);
-
         try {
-            Long fileId = Long.valueOf(fingerprint);
-            File file = fileRepository.findById(fileId).orElse(null);
+            String uploadId = fingerprint; // uploadId (UUID)
+            Upload upload = uploadRepository.findById(uploadId).orElse(null);
 
-            if (file != null && file.getTusUploadId() != null) {
-                // UUID로 URL 조합
-                String fullUrl = receiverTusUrl + "/" + file.getTusUploadId();
+            if (upload != null && upload.getTusUploadId() != null) {
+                String fullUrl = receiverTusUrl + "/" + upload.getTusUploadId();
                 URL url = new URL(fullUrl);
                 return url;
             }
@@ -64,17 +51,12 @@ public class DBTusURLStore implements TusURLStore {
     }
 
     @Override
+    @Transactional
     public void remove(String fingerprint) {
-        try {
-            Long fileId = Long.valueOf(fingerprint);
-            File file = fileRepository.findById(fileId).orElse(null);
+        Upload upload = uploadRepository.findById(fingerprint)
+                .orElseThrow(() -> new IllegalArgumentException("해당 업로드를 찾을 수 없습니다: " + fingerprint));
 
-            if (file != null) {
-                file.updateTusUploadId(null);
-                fileRepository.save(file);
-            }
-        } catch (NumberFormatException e) {
-            System.err.println("[TUS] fingerprint가 숫자가 아님: " + fingerprint);
-        }
+        upload.updateTusUploadId(null);
+        System.out.println("[TUS] Upload 정보 제거: uploadId=" + fingerprint);
     }
 }
